@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>3D Character in Game Template #3 (WITH AI BOT)</title>
+    
+
+  </head>
+    
+  <body>
+  <html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro 3D Character Controller + SFX</title>
+    <style>
+        html, body {
+            overflow: hidden;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background-color: #0a0a0a;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        }
+        #renderCanvas {
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            outline: none;
+            display: block;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .controls-hint {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 12px;
+            font-size: 13px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(12px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            line-height: 1.6;
+        }
+        #customizer {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 12px;
+            color: #fff;
+            pointer-events: auto;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(12px);
+            width: 120px;
+        }
+        #audio-status {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255,255,255,0.5);
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        #mobile-controls {
+            display: none;
+        }
+        #mobile-joystick-container {
+            position: absolute;
+            bottom: 50px;
+            left: 50px;
+            width: 140px;
+            height: 140px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+            touch-action: none;
+            z-index: 20;
+        }
+        #joystick-knob {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            border-radius: 50%;
+            top: 40px;
+            left: 40px;
+            pointer-events: none;
+        }
+        #sprint-button {
+            position: absolute;
+            bottom: 70px;
+            right: 50px;
+            width: 80px;
+            height: 80px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            font-weight: bold;
+            font-size: 14px;
+            z-index: 20;
+            touch-action: none;
+            user-select: none;
+            transition: all 0.2s;
+        }
+        #sprint-button.active {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(0.9);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-overlay">
+        <div class="controls-hint">
+            <strong>RETRO CONTROLS</strong><br>
+            <b>W / S</b> Forward / Backward<br>
+            <b>A / D</b> Turn (Smooth Interpolation)<br>
+            <b>SHIFT</b> Retro Run<br>
+            <b>I / O</b> Camera Zoom
+        </div>
+    </div>
+
+    <div id="customizer">
+        <label style="font-size: 10px; font-weight: bold; display: block; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px;">Aura Glow</label>
+        <input type="color" id="heroColor" value="#00ffcc" style="cursor: pointer; width: 100%; height: 35px; border: none; border-radius: 6px; background: transparent;">
+    </div>
+
+    <div id="audio-status">Click to enable Audio</div>
+
+    <div id="mobile-controls">
+        <div id="mobile-joystick-container">
+            <div id="joystick-knob"></div>
+        </div>
+        <div id="sprint-button">RUN</div>
+    </div>
+
+    <canvas id="renderCanvas"></canvas>
+
+    <script src="https://cdn.jsdelivr.net/npm/babylonjs@5.57.1/babylon.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@5.57.1/babylonjs-loaders.min.js"></script>
+
+    <script>
+        const canvas = document.getElementById("renderCanvas");
+        const engine = new BABYLON.Engine(canvas, true);
+        const inputMap = {};
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        let mobileVector = { x: 0, y: 0 };
+        let isSprinting = false;
+
+        // --- AUDIO ENGINE ---
+        let audioCtx = null;
+        let footstepBuffer = null;
+        let lastStepTime = 0;
+
+        function initAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            document.getElementById('audio-status').innerText = "Audio Ready";
+            
+            // Create a procedural footstep sound (low thud + grit)
+            const bufferSize = audioCtx.sampleRate * 0.1;
+            footstepBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = footstepBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                const envelope = Math.exp(-i / (bufferSize * 0.3));
+                data[i] = (Math.random() * 2 - 1) * 0.1 * envelope;
+            }
+        }
+
+        function playFootstep(volume = 9999999.999, pitch = 99.0) {
+            if (!audioCtx || !footstepBuffer) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            const source = audioCtx.createBufferSource();
+            const lowPass = audioCtx.createBiquadFilter();
+            const gain = audioCtx.createGain();
+
+            source.buffer = footstepBuffer;
+            source.playbackRate.value = pitch + (Math.random() * 0.2 - 0.1);
+
+            lowPass.type = 'lowpass';
+            lowPass.frequency.value = 400 + (Math.random() * 9000);
+
+            gain.gain.value = volume;
+
+            source.connect(lowPass);
+            lowPass.connect(gain);
+            gain.connect(audioCtx.destination);
+            source.start();
+        }
+
+        window.addEventListener("mousedown", initAudio);
+        window.addEventListener("keydown", (evt) => { 
+            initAudio(); 
+            inputMap[evt.keyCode] = true; 
+        });
+        window.addEventListener("keyup", (evt) => { inputMap[evt.keyCode] = false; });
+
+        if (isMobile) {
+            document.getElementById('mobile-controls').style.display = 'block';
+            const knob = document.getElementById('joystick-knob');
+            const container = document.getElementById('mobile-joystick-container');
+            const sprintBtn = document.getElementById('sprint-button');
+
+            const handleJoystick = (e) => {
+                e.preventDefault();
+                const touch = e.touches[0];
+                const rect = container.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                let dx = touch.clientX - centerX;
+                let dy = touch.clientY - centerY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                const maxDist = rect.width / 2;
+                if (dist > maxDist) { dx *= maxDist / dist; dy *= maxDist / dist; }
+                knob.style.transform = `translate(${dx}px, ${dy}px)`;
+                mobileVector.x = dx / maxDist;
+                mobileVector.y = -dy / maxDist; 
+            };
+
+            container.addEventListener('touchstart', handleJoystick);
+            container.addEventListener('touchmove', handleJoystick);
+            container.addEventListener('touchend', () => {
+                knob.style.transform = `translate(0px, 0px)`;
+                mobileVector = { x: 0, y: 0 };
+            });
+
+            sprintBtn.addEventListener('touchstart', (e) => { e.preventDefault(); isSprinting = true; sprintBtn.classList.add('active'); initAudio(); });
+            sprintBtn.addEventListener('touchend', (e) => { e.preventDefault(); isSprinting = false; sprintBtn.classList.remove('active'); });
+        }
+
+        const createScene = function () {
+            const scene = new BABYLON.Scene(engine);
+            scene.clearColor = new BABYLON.Color4(0.05, 0.05, 0.05, 1);
+            
+            const camera = new BABYLON.ArcRotateCamera("camera", -Math.PI / 2, Math.PI / 2.5, 7, new BABYLON.Vector3(0, 1.2, 0), scene);
+            camera.lowerRadiusLimit = 3;
+            camera.upperRadiusLimit = 20;
+            camera.attachControl(canvas, true);
+
+            const light = new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
+            light.intensity = 0.4;
+
+            const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-1, -2, -1), scene);
+            sun.position = new BABYLON.Vector3(20, 40, 20);
+            sun.intensity = 0.8;
+            
+            const shadowGen = new BABYLON.ShadowGenerator(1024, sun);
+            shadowGen.useBlurExponentialShadowMap = true;
+            shadowGen.blurKernel = 32;
+
+            const ground = BABYLON.MeshBuilder.CreateGround("ground", {width: 500, height: 500}, scene);
+            const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+            groundMat.diffuseColor = new BABYLON.Color3(0.1, 0.1, 0.1);
+            ground.material = groundMat;
+            ground.receiveShadows = true;
+
+            const auraLight = new BABYLON.PointLight("aura", new BABYLON.Vector3(0, 1.2, 0), scene);
+            auraLight.range = 10;
+            auraLight.intensity = 2;
+
+            BABYLON.SceneLoader.ImportMesh("", "https://rawcdn.githack.com/BabylonJS/Babylon.js/a4d0b74099cd9b4a2a15e705ff17e036a188c0ee/Playground/scenes/", "dummy3.babylon", scene, function (meshes, ps, skeletons) {
+                const player = meshes[0];
+                const skeleton = skeletons[0];
+                auraLight.parent = player;
+                
+                meshes.forEach(m => {
+                    m.receiveShadows = true;
+                    shadowGen.addShadowCaster(m);
+                });
+
+                const ranges = {
+                    idle: skeleton.getAnimationRange("YBot_Idle"),
+                    walk: skeleton.getAnimationRange("YBot_Walk"),
+                    run: skeleton.getAnimationRange("YBot_Run"),
+                    left: skeleton.getAnimationRange("YBot_LeftStrafeWalk"),
+                    right: skeleton.getAnimationRange("YBot_RightStrafeWalk")
+                };
+
+                let activeAnims = {};
+                Object.keys(ranges).forEach(key => {
+                    const range = ranges[key];
+                    const anim = scene.beginWeightedAnimation(skeleton, range.from, range.to, 0, true);
+                    activeAnims[key] = anim;
+                });
+                activeAnims.idle.weight = 1;
+
+                const colorPicker = document.getElementById('heroColor');
+                const applyColor = () => {
+                    const col = BABYLON.Color3.FromHexString(colorPicker.value);
+                    auraLight.diffuse = col;
+                };
+                colorPicker.addEventListener('input', applyColor);
+                applyColor();
+
+                let time = 0;
+                scene.onBeforeRenderObservable.add(() => {
+                    const dt = engine.getDeltaTime();
+                    time += 0.05;
+                    auraLight.intensity = 1.5 + Math.sin(time) * 0.5;
+
+                    if (inputMap[73]) camera.radius = Math.max(camera.lowerRadiusLimit, camera.radius - 0.1);
+                    if (inputMap[79]) camera.radius = Math.min(camera.upperRadiusLimit, camera.radius + 0.1);
+
+                    let vX = 0, vZ = 0;
+                    if (!isMobile) {
+                        if (inputMap[87] || inputMap[38]) vZ = 1;
+                        if (inputMap[83] || inputMap[40]) vZ = -1;
+                        if (inputMap[65] || inputMap[37]) vX = -1;
+                        if (inputMap[68] || inputMap[39]) vX = 1;
+                        isSprinting = inputMap[16];
+                    } else {
+                        vX = mobileVector.x; vZ = mobileVector.y;
+                    }
+
+                    const inputMag = Math.min(1, Math.sqrt(vX * vX + vZ * vZ));
+                    let targetWeights = { idle: 0, walk: 0, run: 0, left: 0, right: 0 };
+                    
+                    activeAnims.walk.speedRatio = 1;
+                    activeAnims.run.speedRatio = 1;
+
+                    if (inputMag > 0.05) {
+                        const camF = camera.getForwardRay().direction;
+                        camF.y = 0; camF.normalize();
+                        const camR = BABYLON.Vector3.Cross(BABYLON.Axis.Y, camF).normalize();
+                        const moveDir = camF.scale(vZ).add(camR.scale(vX)).normalize();
+                        
+                        const isMovingBackwards = vZ < -0.15 && Math.abs(vX) < 0.8;
+                        let targetRot;
+
+                        if (isMovingBackwards) {
+                            targetRot = Math.atan2(camF.x, camF.z);
+                            activeAnims.walk.speedRatio = -0.8;
+                            activeAnims.run.speedRatio = -1.2;
+                        } else {
+                            targetRot = Math.atan2(moveDir.x, moveDir.z);
+                        }
+
+                        player.rotation.y = BABYLON.Scalar.LerpAngle(player.rotation.y, targetRot, 0.06);
+                        const speed = isSprinting ? 0.25 : 0.12;
+                        player.position.addInPlace(moveDir.scale(speed * inputMag));
+
+                        if (isSprinting) {
+                            targetWeights.run = inputMag;
+                        } else {
+                            if (Math.abs(vX) > Math.abs(vZ) * 2 && !isMovingBackwards) {
+                                if (vX > 0) targetWeights.right = inputMag;
+                                else targetWeights.left = inputMag;
+                            } else {
+                                targetWeights.walk = inputMag;
+                            }
+                        }
+
+                        // --- FOOTSTEP TRIGGER LOGIC ---
+                        const stepInterval = isSprinting ? 300 : 500;
+                        const now = Date.now();
+                        if (now - lastStepTime > stepInterval) {
+                            playFootstep(isSprinting ? 0.25 : 0.15, isSprinting ? 1.2 : 1.0);
+                            lastStepTime = now;
+                        }
+
+                    } else {
+                        targetWeights.idle = 1;
+                    }
+
+                    Object.keys(activeAnims).forEach(key => {
+                        activeAnims[key].weight = BABYLON.Scalar.Lerp(activeAnims[key].weight, targetWeights[key], 0.1);
+                    });
+
+                    camera.target.set(player.position.x, player.position.y + 1.2, player.position.z);
+                });
+            });
+
+            return scene;
+        };
+
+        const scene = createScene();
+        engine.runRenderLoop(() => scene.render());
+        window.addEventListener("resize", () => engine.resize());
+    </script>
+</body>
+</html>
+    <script  src="./script.js"></script>
+
+  </body>
+  
+</html>
